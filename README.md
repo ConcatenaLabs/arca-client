@@ -183,12 +183,15 @@ balance: fund it, since the rounds are paid from it.
 
 **The daemons outlive the app.** They run in sessions of their own, so
 closing the app stops none of them; the app finds them again at its next start
-by the PIDs it wrote down. They run from copies the app installs in the
-profile (`deploy/bin/`, one directory per binary's hash), never from inside
-the app: an AppImage's files go away when it quits, and so would a daemon
-still running from them. Stop them from the screen: `arcad` on SIGINT, the
-signer on SIGTERM, the ark's daemons on SIGTERM, PostgreSQL on its fast
-shutdown, each waited for.
+by the PIDs it wrote down, checking each PID against `/proc` before sending a
+signal so a PID reused by another process is never signalled. They run from
+copies the app installs in the profile (`deploy/bin/`, one directory per
+binary's hash), never from inside the app: an AppImage's files go away when it
+quits, and so would a daemon still running from them. Stop them from the
+screen: `arcad` on SIGINT, the signer on SIGTERM, the ark's daemons on SIGTERM,
+PostgreSQL on its fast shutdown, each waited for. Keys, mnemonics and database
+passwords are drawn on the machine into files readable by their owner alone,
+never passed on a command line and never stored in `config.json`.
 
 **Backup.** "Back up now" writes, into the backup directory, each operator's
 secrets (the operator key, the operator wallet's mnemonic, `captaind`'s
@@ -262,10 +265,12 @@ once per command with the wallet's `--datadir`:
 
 [`src/main/bitcoin.js`](src/main/bitcoin.js) is the Bitcoin side's command
 list, checked as `commands.js` checks the Sequentia side's; `main.js` runs it
-on its own queue and claims payments received over Lightning.
-[`src/main/scheduler.js`](src/main/scheduler.js) keeps the schedule.
-[`src/main/rails.js`](src/main/rails.js) lists the chains the wallet holds
-coins on, BTC's first.
+on its own queue and claims payments received over Lightning, while
+`arca balance` runs with `--without-bitcoin` so the Sequentia queue never opens
+Bark's wallet. [`src/main/scheduler.js`](src/main/scheduler.js) keeps the
+schedule. [`src/main/rails.js`](src/main/rails.js) lists the chains the wallet
+holds coins on, BTC's first; adding a rail means adding an entry there and its
+manager rather than special-casing a screen.
 
 ## Building
 
@@ -280,10 +285,10 @@ npm start               # the app from this checkout, with those clients
 ```
 
 `build/make-arca-bundle.sh` clones arca into `build/cache/arca` unless
-`ARCA_SRC` names a clean clone. It checks out the pinned commit and builds
-`arca` in release mode, and on Linux the operator's `arcad` and
-`arca-signer`, with every build path mapped away. It then checks that the
-binaries name no directory of the machine that built them.
+`ARCA_SRC` names a clean clone (it refuses a dirty checkout). It checks out the
+pinned commit and builds `arca` in release mode, and on Linux the operator's
+`arcad` and `arca-signer`, with every build path mapped away. It then checks
+that the binaries name no directory of the machine that built them.
 `TARGET=x86_64-pc-windows-gnu` builds the Windows client into
 `build/arca-win-x64`.
 
@@ -296,12 +301,13 @@ none. A release puts them beside `arca`.
 
 ```
 npm run dist:linux      # dist/Arca-<version>-linux-x86_64.AppImage
-npm run dist:win        # dist/Arca-<version>-win64.zip (with build/arca-win-x64 staged)
+npm run dist:win        # dist/Arca-<version>-win64.zip (with build/arca-win-x64 and build/bark-win-x64 staged)
 ```
 
-Both are built by the `ci` workflow: the AppImage on every change, and the
-Windows zip and one-file installer on demand (`workflow_dispatch`). The
-artifacts are unsigned.
+The `ci` workflow builds the Linux AppImage on every push and pull request;
+the `windows` workflow builds the Windows zip and one-file NSIS installer on a
+Windows runner on demand (`workflow_dispatch`). Neither workflow publishes a
+release automatically, and the artifacts are unsigned.
 
 ## Testing
 
@@ -310,9 +316,11 @@ npm run lint
 npm test
 ```
 
-`npm test` runs the manager, the command whitelist, the scheduler, the rails
-and the settings against a stand-in `arca`
-([`test/fixtures/fake-arca.js`](test/fixtures/fake-arca.js)).
+`npm test` runs the manager, the command whitelists (Sequentia, Bitcoin and
+swaps), the scheduler, the rails, the settings and Deploy's parts against
+stand-ins ([`test/fixtures/fake-arca.js`](test/fixtures/fake-arca.js)). Both
+`npm run lint` and `npm test` run in CI; the end-to-end drives below need
+running harnesses and are run by hand.
 
 [`test/e2e/drive.mjs`](test/e2e/drive.mjs) drives the app's Sequentia side end to end, with
 Playwright for Electron, against a whole Arca operator on an anchored
@@ -426,6 +434,30 @@ build/make-bark-bundle.sh   builds and stages bark and barkd from that release
 build/make-icon.js      draws build/icon.png
 test/                   unit tests, the stand-in arca, and the drives
 ```
+
+## Design principles and contributing
+
+- **No wallet logic in JavaScript.** Every check, signature, fee bound and
+  refusal belongs in [ConcatenaLabs/arca](https://github.com/ConcatenaLabs/arca).
+  When a screen needs something the `arca` CLI does not yet answer, add it in
+  `ConcatenaLabs/arca` first and move [`build/ARCA_COMMIT`](build/ARCA_COMMIT)
+  here in a change of its own, running the end-to-end drives against the new
+  client.
+- **Bark stays upstream.** [`build/BARK_COMMIT`](build/BARK_COMMIT) pins an
+  upstream Bark release and [`build/bark-testnet4.patch`](build/bark-testnet4.patch)
+  is the only patch carried here, so the app can join any Bark ark.
+- **Bitcoin anchoring is finality.** Finality comes from the node: certified,
+  with its Bitcoin anchor buried. The app never treats a transaction or coin as
+  final unless the wallet does.
+- **Every wallet is dual-chain.** BTC is a first-class holding on every screen,
+  on its own chain.
+- **No privileged asset.** No asset is a default in any form, list order or
+  headline total. The Sequence token (SEQ) is one asset among equals, and fees
+  default to the asset being moved.
+- **Transparent by default.** Confidentiality is the holder's choice per
+  transfer.
+- **Terminology.** The network is Sequentia; the token is the Sequence token
+  (SEQ); an exchange on it is *disintermediated*, not "decentralized".
 
 ## License
 
