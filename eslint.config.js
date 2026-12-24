@@ -12,7 +12,7 @@ module.exports = [
   },
   {
     files: ['src/renderer/**/*.js'],
-    languageOptions: { sourceType: 'script', globals: { ...globals.browser, arca: 'readonly' } },
+    languageOptions: { sourceType: 'script', globals: { ...globals.browser, arca: 'readonly', ArcaFormat: 'readonly', module: 'readonly' } },
   },
   {
     files: ['**/*.mjs'],
