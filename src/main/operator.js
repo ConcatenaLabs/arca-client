@@ -320,7 +320,7 @@ class SequentiaOperator {
       lines = ls.length;
       first = ls[0] || null;
     } catch { return { path: f, exists: false }; }
-    const beside = ['acknowledged', 'keepers-seen', 'stopped'].filter((x) => fs.existsSync(`${f}.${x}`));
+    const beside = ['acknowledged', 'channel-states', 'keepers-seen', 'stopped'].filter((x) => fs.existsSync(`${f}.${x}`));
     return { path: f, exists: true, bytes: size, entries: Math.max(0, lines - 1), header: first, beside };
   }
 
