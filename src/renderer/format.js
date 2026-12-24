@@ -35,7 +35,7 @@
 
   function formatExitClaimQuote(q, labels) {
     const hours = Math.round(q.exit_delay_seconds / 3600);
-    const fee = feeListText(q.claim && q.claim.fee, labels);
+    const fee = feeListText(q.claim && q.claim.fee, labels, '—');
     const pays = atomsText(q.claim && q.claim.pays, q.asset, labels);
     return `The claim, once the exit delay of ${hours} h has run: ${q.claim.vsize} vB, fee ${fee}, paying ${pays}.`;
   }

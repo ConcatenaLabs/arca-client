@@ -646,12 +646,13 @@ $('sc-sync').addEventListener('click', async () => { await arca.syncNow(); loade
 // --- exit drill --------------------------------------------------------------------------------
 let exitCoin = null;
 const exitStates = {};
+const exitAssets = {};
 loaders.exit = async () => {
   const out = await run('coins');
   const sel = clear($('x-coin'));
   if (!out.ok) return;
   const coins = (Array.isArray(out.result) ? out.result : out.result.coins || []).filter((c) => !['spent'].includes(c.state));
-  for (const c of coins) exitStates[c.leaf_id] = c.state;
+  for (const c of coins) { exitStates[c.leaf_id] = c.state; exitAssets[c.leaf_id] = c.asset; }
   for (const c of coins) sel.append(h('option', { value: c.leaf_id, selected: c.leaf_id === exitCoin }, `${c.leaf_id.slice(0, 16)}… · ${atomsText(c.value, c.asset)} · ${c.state}`));
 };
 // An exit: what this run would broadcast, and at what fees, shown first;
@@ -670,7 +671,7 @@ $('x-go').addEventListener('click', async () => {
     // to publish at a fee: a run follows its claim. On an empty set of fees
     // the wallet broadcasts nothing that pays one.
     if (exitStates[leaf] === 'exiting') {
-      exitQuote = { leaf_id: leaf, fee_asset, shown: {} };
+      exitQuote = { leaf_id: leaf, fee_asset, asset: exitAssets[leaf] || null, shown: {} };
       clear($('x-quote-body')).append(h('p', { class: 'note', 'data-testid': 'exit-follow' },
         'The coin is on its way out. A run follows what is on the chain, its claim included, and publishes nothing that pays a fee.'));
       $('x-sign').textContent = 'Follow the exit';
@@ -681,22 +682,27 @@ $('x-go').addEventListener('click', async () => {
   $('x-sign').textContent = 'Broadcast';
   clear($('x-msg'));
   const q = out.result;
-  exitQuote = { leaf_id: leaf, fee_asset, shown: q.unroll || {} };
+  exitQuote = { leaf_id: leaf, fee_asset, asset: q.asset || exitAssets[leaf] || null, shown: q.unroll || {} };
   const body = clear($('x-quote-body'));
   const steps = q.steps || [];
   if (steps.length) {
     body.append(table(['Transaction', 'Size', 'Fee', 'Paid by'], steps.map((t, i) => [`${i + 1}`, `${t.vsize} vB`,
       feeListText(t.fee), t.paid_by || ''])));
   } else body.append(h('p', { class: 'note', 'data-testid': 'exit-nothing' }, 'Nothing to publish before the claim: the coin\'s path is on the chain.'));
-  if (q.claim && !q.claim.error) body.append(h('p', { class: 'note', 'data-testid': 'exit-claim-quote' }, ArcaFormat.formatExitClaimQuote(q, labels)));
-  else if (q.claim && q.claim.error) body.append(h('p', { class: 'note' }, `The claim: ${q.claim.error}`));
+  if (q.claim && !q.claim.error) {
+    if (q.claim.vsize != null) {
+      body.append(h('p', { class: 'note', 'data-testid': 'exit-claim-quote' }, ArcaFormat.formatExitClaimQuote(q, labels)));
+    } else if (q.claim.txid) {
+      body.append(h('p', { class: 'note', 'data-testid': 'exit-claim-quote' }, 'The claim is already out: ', h('code', {}, q.claim.txid), '.'));
+    }
+  } else if (q.claim && q.claim.error) body.append(h('p', { class: 'note' }, `The claim: ${q.claim.error}`));
   body.append(h('p', { class: 'hint' }, q.note || ''));
   $('x-quote').hidden = false;
 });
 $('x-cancel').addEventListener('click', () => { $('x-quote').hidden = true; exitQuote = null; });
 $('x-sign').addEventListener('click', async () => {
   if (!exitQuote) return;
-  const { leaf_id: leaf } = exitQuote;
+  const { leaf_id: leaf, asset: quotedAsset } = exitQuote;
   $('x-quote').hidden = true;
   pending($('x-msg'), 'Taking the coin as far towards the chain as the chain allows now…');
   const out = await run('exit', exitQuote);
@@ -713,7 +719,7 @@ $('x-sign').addEventListener('click', async () => {
     if (r.claim) {
       const c = typeof r.claim === 'string' ? { txid: r.claim } : r.claim;
       entry.append(h('div', { class: 'note', 'data-testid': 'exit-claim' }, 'claim ', h('code', {}, c.txid),
-        c.vsize ? ` · ${c.vsize} vB` : '', c.pays ? ` · pays ${atomsText(c.pays, r.asset)} to ${c.to || 'the wallet'}` : '', c.finality ? ` · ${c.finality}` : ''));
+        c.vsize ? ` · ${c.vsize} vB` : '', c.pays ? ` · pays ${atomsText(c.pays, r.asset || quotedAsset)} to ${c.to || 'the wallet'}` : '', c.finality ? ` · ${c.finality}` : ''));
     }
     if (r.next) entry.append(h('div', { class: 'note', 'data-testid': 'exit-next' }, r.next));
     if (r.error) entry.append(h('div', { class: 'note bad', 'data-testid': 'exit-error' }, r.error));

@@ -50,6 +50,22 @@ test('exit claim quote names both the fee and payout in atoms of the asset', () 
   assert.ok(!line.includes('22 USDX'), 'must not print bare ticker beside atom count');
 });
 
+test('exit claim quote renders an omitted fee as a dash rather than zero atoms', () => {
+  const line = formatExitClaimQuote({
+    asset: USDX,
+    exit_delay_seconds: 129600,
+    claim: {
+      vsize: 168,
+      pays: '1999999978',
+    },
+  }, LABELS);
+  assert.strictEqual(
+    line,
+    'The claim, once the exit delay of 36 h has run: 168 vB, fee —, paying 1,999,999,978 atoms of USDX.',
+  );
+  assert.ok(!line.includes('0 atoms'));
+});
+
 test('atomsText handles missing asset and missing amount cleanly', () => {
   assert.strictEqual(atomsText('1999999978', null, LABELS), '1,999,999,978 atoms');
   assert.strictEqual(atomsText('1', null, LABELS), '1 atom');

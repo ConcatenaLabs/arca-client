@@ -30,9 +30,9 @@ test('parseRun: an answer, a refusal verbatim, and a run that gave no answer', (
 
   // A 422 declined refusal from arca stays a server refusal with code and status.
   const declinedMsg = 'the server refused participate (422 declined): update the wallet to refresh, offboard or pay out here';
-  const declined = parseRun(1, null, JSON.stringify({ error: { kind: 'server', code: 'declined', status: 422, message: declinedMsg } }), `arca: ${declinedMsg}\n`);
+  const declined = parseRun(1, null, JSON.stringify({ error: { kind: 'server_refused', code: 'declined', status: 422, message: declinedMsg } }), `arca: ${declinedMsg}\n`);
   assert.strictEqual(declined.ok, false);
-  assert.deepStrictEqual(declined.refusal, { kind: 'server', code: 'declined', status: 422, message: declinedMsg });
+  assert.deepStrictEqual(declined.refusal, { kind: 'server_refused', code: 'declined', status: 422, message: declinedMsg });
   assert.deepStrictEqual(declined.notes, []);
 });
 
