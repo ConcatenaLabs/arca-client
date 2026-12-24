@@ -23,16 +23,11 @@ let labels = {};
 const sessionRefusals = [];
 
 // --- formatting ----------------------------------------------------------------
-function group(n) {
-  const s = String(n);
-  if (!/^[0-9]+$/.test(s)) return s;
-  return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-function assetName(id) {
-  if (!id) return '';
-  if (id === 'BTC') return 'BTC';
-  return labels[id] || `${id.slice(0, 8)}…${id.slice(-4)}`;
-}
+const { group } = ArcaFormat;
+function assetName(id) { return ArcaFormat.assetName(id, labels); }
+function atomsText(amount, asset) { return ArcaFormat.atomsText(amount, asset, labels); }
+function feeText(f) { return ArcaFormat.feeText(f, labels); }
+function feeListText(fees, empty) { return ArcaFormat.feeListText(fees, labels, empty); }
 function assetEl(id) { return h('span', { class: 'asset', title: id }, assetName(id)); }
 function median(t) {
   if (t == null) return '—';
@@ -170,7 +165,8 @@ function kv(pairs) {
 }
 
 // --- wallet ---------------------------------------------------------------------------
-const STATE_ORDER = ['live', 'operator-confirmed', 'pending', 'receiving', 'sending', 'given', 'forfeited', 'offered', 'paying', 'exiting'];
+const STATE_ORDER = ['live', 'operator-confirmed', 'pending', 'receiving', 'sending', 'lock_in', 'lock_out', 'given', 'handed', 'forfeited', 'offered', 'paying', 'exiting'];
+function stateRank(k) { const i = STATE_ORDER.indexOf(k); return i === -1 ? STATE_ORDER.length : i; }
 function reading(el) { clear(el).append(h('p', { class: 'busy' }, 'Reading the wallet…')); return el; }
 loaders.wallet = async () => {
   reading($('w-rows'));
@@ -194,7 +190,7 @@ loaders.wallet = async () => {
       const states = (b.arca && b.arca[row.asset]) || {};
       const bits = [];
       if (b.sequentia_onchain && b.sequentia_onchain[row.asset] && b.sequentia_onchain[row.asset] !== '0') bits.push(`${group(b.sequentia_onchain[row.asset])} on-chain`);
-      const keys = Object.keys(states).sort((x, y) => STATE_ORDER.indexOf(x) - STATE_ORDER.indexOf(y));
+      const keys = Object.keys(states).sort((x, y) => stateRank(x) - stateRank(y));
       for (const k of keys) if (states[k] !== '0') bits.push(`${group(states[k])} ${k}`);
       parts.push(h('div', { class: 'split' }, bits.join(' · ')));
       if (row.value) parts.push(h('div', { class: 'split dim' }, `worth ${reference(row.value)} reference units`));
@@ -476,7 +472,6 @@ $('b-addr').addEventListener('click', async () => {
 // A board: its fee, size and coins shown first, then signed on that very fee.
 let boardQuote = null;
 function boardArgs() { return { asset: $('b-asset').value.trim(), amount: $('b-amount').value.trim(), fee_asset: $('b-fee').value.trim() || null }; }
-function feeText(f) { return f ? `${group(f.amount)} ${assetName(f.asset)}` : '—'; }
 $('b-go').addEventListener('click', async () => {
   $('b-quote').hidden = true; boardQuote = null;
   pending($('b-msg'), 'Building the board at the node\'s fee floor now…');
@@ -487,7 +482,7 @@ $('b-go').addEventListener('click', async () => {
   const q = out.result;
   boardQuote = { args: a, fee: q.fee };
   clear($('b-quote-body')).append(kv([
-    ['Boards', `${group(q.value)} ${assetName(q.asset)}`],
+    ['Boards', atomsText(q.value, q.asset)],
     ['Fee', h('b', { 'data-testid': 'board-fee' }, feeText(q.fee))],
     ['Size', `${q.vsize} vB`],
     ['Spends', `${(q.inputs || []).length} on-chain coin(s)`],
@@ -651,13 +646,14 @@ $('sc-sync').addEventListener('click', async () => { await arca.syncNow(); loade
 // --- exit drill --------------------------------------------------------------------------------
 let exitCoin = null;
 const exitStates = {};
+const exitAssets = {};
 loaders.exit = async () => {
   const out = await run('coins');
   const sel = clear($('x-coin'));
   if (!out.ok) return;
   const coins = (Array.isArray(out.result) ? out.result : out.result.coins || []).filter((c) => !['spent'].includes(c.state));
-  for (const c of coins) exitStates[c.leaf_id] = c.state;
-  for (const c of coins) sel.append(h('option', { value: c.leaf_id, selected: c.leaf_id === exitCoin }, `${c.leaf_id.slice(0, 16)}… · ${assetName(c.asset)} · ${group(c.value || '')} · ${c.state}`));
+  for (const c of coins) { exitStates[c.leaf_id] = c.state; exitAssets[c.leaf_id] = c.asset; }
+  for (const c of coins) sel.append(h('option', { value: c.leaf_id, selected: c.leaf_id === exitCoin }, `${c.leaf_id.slice(0, 16)}… · ${atomsText(c.value, c.asset)} · ${c.state}`));
 };
 // An exit: what this run would broadcast, and at what fees, shown first;
 // then broadcast on those very fees.
@@ -675,7 +671,7 @@ $('x-go').addEventListener('click', async () => {
     // to publish at a fee: a run follows its claim. On an empty set of fees
     // the wallet broadcasts nothing that pays one.
     if (exitStates[leaf] === 'exiting') {
-      exitQuote = { leaf_id: leaf, fee_asset, shown: {} };
+      exitQuote = { leaf_id: leaf, fee_asset, asset: exitAssets[leaf] || null, shown: {} };
       clear($('x-quote-body')).append(h('p', { class: 'note', 'data-testid': 'exit-follow' },
         'The coin is on its way out. A run follows what is on the chain, its claim included, and publishes nothing that pays a fee.'));
       $('x-sign').textContent = 'Follow the exit';
@@ -686,22 +682,27 @@ $('x-go').addEventListener('click', async () => {
   $('x-sign').textContent = 'Broadcast';
   clear($('x-msg'));
   const q = out.result;
-  exitQuote = { leaf_id: leaf, fee_asset, shown: q.unroll || {} };
+  exitQuote = { leaf_id: leaf, fee_asset, asset: q.asset || exitAssets[leaf] || null, shown: q.unroll || {} };
   const body = clear($('x-quote-body'));
   const steps = q.steps || [];
   if (steps.length) {
     body.append(table(['Transaction', 'Size', 'Fee', 'Paid by'], steps.map((t, i) => [`${i + 1}`, `${t.vsize} vB`,
-      (t.fee || []).map(feeText).join(' + ') || '0', t.paid_by || ''])));
+      feeListText(t.fee), t.paid_by || ''])));
   } else body.append(h('p', { class: 'note', 'data-testid': 'exit-nothing' }, 'Nothing to publish before the claim: the coin\'s path is on the chain.'));
-  if (q.claim && !q.claim.error) body.append(h('p', { class: 'note', 'data-testid': 'exit-claim-quote' }, `The claim, once the exit delay of ${Math.round(q.exit_delay_seconds / 3600)} h has run: ${q.claim.vsize} vB, fee ${(q.claim.fee || []).map(feeText).join(' + ')}, paying ${group(q.claim.pays || '')}.`));
-  else if (q.claim && q.claim.error) body.append(h('p', { class: 'note' }, `The claim: ${q.claim.error}`));
+  if (q.claim && !q.claim.error) {
+    if (q.claim.vsize != null) {
+      body.append(h('p', { class: 'note', 'data-testid': 'exit-claim-quote' }, ArcaFormat.formatExitClaimQuote(q, labels)));
+    } else if (q.claim.txid) {
+      body.append(h('p', { class: 'note', 'data-testid': 'exit-claim-quote' }, 'The claim is already out: ', h('code', {}, q.claim.txid), '.'));
+    }
+  } else if (q.claim && q.claim.error) body.append(h('p', { class: 'note' }, `The claim: ${q.claim.error}`));
   body.append(h('p', { class: 'hint' }, q.note || ''));
   $('x-quote').hidden = false;
 });
 $('x-cancel').addEventListener('click', () => { $('x-quote').hidden = true; exitQuote = null; });
 $('x-sign').addEventListener('click', async () => {
   if (!exitQuote) return;
-  const { leaf_id: leaf } = exitQuote;
+  const { leaf_id: leaf, asset: quotedAsset } = exitQuote;
   $('x-quote').hidden = true;
   pending($('x-msg'), 'Taking the coin as far towards the chain as the chain allows now…');
   const out = await run('exit', exitQuote);
@@ -712,13 +713,13 @@ $('x-sign').addEventListener('click', async () => {
     const r = out.result;
     if (r.state) entry.append(h('div', { class: 'okline', 'data-testid': 'exit-state' }, `state: ${r.state}`));
     for (const tx of r.broadcast || []) {
-      const fee = (tx.fee || []).map(feeText).join(' + ');
+      const fee = feeListText(tx.fee, '');
       entry.append(h('div', { class: 'note', 'data-testid': 'exit-tx' }, 'published ', h('code', {}, tx.txid), ` · ${tx.vsize} vB${fee ? ` · fee ${fee}` : ''}`));
     }
     if (r.claim) {
       const c = typeof r.claim === 'string' ? { txid: r.claim } : r.claim;
       entry.append(h('div', { class: 'note', 'data-testid': 'exit-claim' }, 'claim ', h('code', {}, c.txid),
-        c.vsize ? ` · ${c.vsize} vB` : '', c.pays ? ` · pays ${group(c.pays)} to ${c.to || 'the wallet'}` : '', c.finality ? ` · ${c.finality}` : ''));
+        c.vsize ? ` · ${c.vsize} vB` : '', c.pays ? ` · pays ${atomsText(c.pays, r.asset || quotedAsset)} to ${c.to || 'the wallet'}` : '', c.finality ? ` · ${c.finality}` : ''));
     }
     if (r.next) entry.append(h('div', { class: 'note', 'data-testid': 'exit-next' }, r.next));
     if (r.error) entry.append(h('div', { class: 'note bad', 'data-testid': 'exit-error' }, r.error));

@@ -27,6 +27,13 @@ test('parseRun: an answer, a refusal verbatim, and a run that gave no answer', (
   assert.strictEqual(crash.refusal.kind, 'client');
   assert.match(crash.refusal.message, /exited 101 without an answer: thread main panicked/);
   assert.match(parseRun(null, 'SIGTERM', '', '').refusal.message, /stopped \(SIGTERM\)/);
+
+  // A 422 declined refusal from arca stays a server refusal with code and status.
+  const declinedMsg = 'the server refused participate (422 declined): update the wallet to refresh, offboard or pay out here';
+  const declined = parseRun(1, null, JSON.stringify({ error: { kind: 'server_refused', code: 'declined', status: 422, message: declinedMsg } }), `arca: ${declinedMsg}\n`);
+  assert.strictEqual(declined.ok, false);
+  assert.deepStrictEqual(declined.refusal, { kind: 'server_refused', code: 'declined', status: 422, message: declinedMsg });
+  assert.deepStrictEqual(declined.notes, []);
 });
 
 test('every run names the wallet directory, and a refusal keeps the server\'s code', async () => {
